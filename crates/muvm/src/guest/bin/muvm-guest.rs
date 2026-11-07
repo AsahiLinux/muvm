@@ -16,7 +16,7 @@ use muvm::guest::mount::mount_filesystems;
 use muvm::guest::net::configure_network;
 use muvm::guest::server::server_main;
 use muvm::guest::socket::setup_socket_proxy;
-use muvm::guest::user::setup_user;
+use muvm::guest::user::{setup_input_udev_rule, setup_user};
 use muvm::guest::x11::setup_x11_forwarding;
 use muvm::utils::env::get_var_if_exists;
 use muvm::utils::launch::{Emulator, GuestConfiguration, PULSE_SOCKET};
@@ -78,6 +78,10 @@ fn main() -> Result<ExitCode> {
     rustix::stdio::dup2_stdin(console.as_fd())?;
     rustix::stdio::dup2_stdout(console.as_fd())?;
     rustix::stdio::dup2_stderr(console.as_fd())?;
+
+    if let Err(err) = setup_input_udev_rule(Uid::from(options.uid)) {
+        eprintln!("Failed to set up the udev rule for virtual input devices: {err:#}");
+    }
 
     const DEFAULT_UDEVD_PATH: &str = match std::option_env!("MUVM_UDEVD_PATH") {
         Some(path) => path,
