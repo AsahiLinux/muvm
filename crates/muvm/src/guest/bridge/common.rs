@@ -20,7 +20,10 @@ use nix::sys::socket::{recvmsg, sendmsg, ControlMessage, ControlMessageOwned, Ms
 use nix::unistd::read;
 use nix::{cmsg_space, ioctl_readwrite, ioctl_write_ptr};
 
-pub const PAGE_SIZE: usize = 4096;
+// libkrun's VIRTIO_GPU_F_BLOB_ALIGNMENT implementation requires
+// all blobs to be aligned to the host pagesize. 64K should work
+// for all possible host pagesizes.
+pub const MAX_BLOB_ALIGN: usize = 0x10000;
 
 const VIRTGPU_CONTEXT_PARAM_CAPSET_ID: u64 = 0x0001;
 const VIRTGPU_CONTEXT_PARAM_NUM_RINGS: u64 = 0x0002;
@@ -214,7 +217,8 @@ struct CrossDomainSendReceive<T: ?Sized> {
     data: T,
 }
 
-const CROSS_DOMAIN_SR_TAIL_SIZE: usize = PAGE_SIZE - mem::size_of::<CrossDomainSendReceive<()>>();
+const CROSS_DOMAIN_SR_TAIL_SIZE: usize =
+    MAX_BLOB_ALIGN - mem::size_of::<CrossDomainSendReceive<()>>();
 
 pub struct GpuRing {
     handle: u32,
@@ -227,7 +231,7 @@ impl GpuRing {
     fn new(fd: &OwnedFd) -> Result<GpuRing> {
         let fd = fd.try_clone().unwrap();
         let mut create_blob = DrmVirtgpuResourceCreateBlob {
-            size: PAGE_SIZE as u64,
+            size: MAX_BLOB_ALIGN as u64,
             blob_mem: VIRTGPU_BLOB_MEM_GUEST,
             blob_flags: VIRTGPU_BLOB_FLAG_USE_MAPPABLE,
             ..DrmVirtgpuResourceCreateBlob::default()
@@ -248,7 +252,7 @@ impl GpuRing {
         let ptr = unsafe {
             mmap(
                 None,
-                NonZeroUsize::new(PAGE_SIZE).unwrap(),
+                NonZeroUsize::new(MAX_BLOB_ALIGN).unwrap(),
                 ProtFlags::PROT_READ | ProtFlags::PROT_WRITE,
                 MapFlags::MAP_SHARED,
                 &fd,
@@ -269,7 +273,7 @@ impl Drop for GpuRing {
     fn drop(&mut self) {
         // SAFETY: self.address was got from mmap, we own self.fd
         unsafe {
-            munmap(NonNull::new(self.address).unwrap(), PAGE_SIZE).unwrap();
+            munmap(NonNull::new(self.address).unwrap(), MAX_BLOB_ALIGN).unwrap();
             let close = DrmGemClose::new(self.handle);
             drm_gem_close(self.fd.as_raw_fd() as c_int, &close).unwrap();
         }

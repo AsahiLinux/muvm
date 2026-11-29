@@ -35,7 +35,7 @@ use nix::{ioctl_read, NixPath};
 use crate::guest::bridge::common;
 use crate::guest::bridge::common::{
     Client, CrossDomainHeader, CrossDomainResource, GemHandleFinalizer, MessageResourceFinalizer,
-    ProtocolHandler, SendPacket, StreamRecvResult, StreamSendResult, PAGE_SIZE,
+    ProtocolHandler, SendPacket, StreamRecvResult, StreamSendResult, MAX_BLOB_ALIGN,
 };
 
 const X11_OPCODE_QUERY_EXTENSION: u8 = 98;
@@ -477,7 +477,7 @@ impl X11ProtocolHandler {
         RemoteCaller::with(pid, |caller| {
             let scratch_page = caller.mmap(
                 0,
-                PAGE_SIZE,
+                MAX_BLOB_ALIGN,
                 PROT_READ | PROT_WRITE,
                 MAP_PRIVATE | MAP_ANONYMOUS,
                 0,
@@ -499,14 +499,14 @@ impl X11ProtocolHandler {
             for page in pages_to_replace {
                 caller.mmap(
                     page,
-                    PAGE_SIZE,
+                    MAX_BLOB_ALIGN,
                     PROT_READ | PROT_WRITE,
                     MAP_SHARED | MAP_FIXED,
                     remote_shm,
                     0,
                 )?;
             }
-            caller.munmap(scratch_page, PAGE_SIZE)?;
+            caller.munmap(scratch_page, MAX_BLOB_ALIGN)?;
             caller.close(remote_shm)?;
             Ok(())
         })?;
