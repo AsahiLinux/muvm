@@ -25,6 +25,7 @@ pub const PAGE_SIZE: usize = 4096;
 const VIRTGPU_CONTEXT_PARAM_CAPSET_ID: u64 = 0x0001;
 const VIRTGPU_CONTEXT_PARAM_NUM_RINGS: u64 = 0x0002;
 const VIRTGPU_CONTEXT_PARAM_POLL_RINGS_MASK: u64 = 0x0003;
+const VIRTGPU_CONTEXT_PARAM_BLOB_ALIGNMENT: u64 = 0x0009;
 const CAPSET_CROSS_DOMAIN: u64 = 5;
 const CROSS_DOMAIN_CHANNEL_RING: u32 = 1;
 const VIRTGPU_BLOB_MEM_GUEST: u32 = 0x0001;
@@ -41,6 +42,16 @@ struct DrmVirtgpuContextInit {
     pad: u32,
     ctx_set_params: u64,
 }
+
+#[repr(C)]
+#[derive(Default)]
+struct DrmVirtgpuContextGetParam {
+    param: u64,
+    val: *mut u64,
+}
+
+#[rustfmt::skip]
+ioctl_readwrite!(drm_virtgpu_context_get_param, 'd', 0x40 + 0x3, DrmVirtgpuContextGetParam);
 
 #[repr(C)]
 #[derive(Default)]
@@ -221,13 +232,26 @@ pub struct GpuRing {
     res_id: u32,
     pub address: *mut c_void,
     fd: OwnedFd,
+    psize: usize,
 }
 
 impl GpuRing {
     fn new(fd: &OwnedFd) -> Result<GpuRing> {
         let fd = fd.try_clone().unwrap();
+        let mut psize_val: u64 = 0;
+        let mut psize_param = DrmVirtgpuContextGetParam {
+            param: VIRTGPU_CONTEXT_PARAM_BLOB_ALIGNMENT,
+            val: &mut psize_val as *mut u64,
+        };
+        // SAFETY: `psize_param` is initialised correctly, and we own it
+        unsafe {
+            drm_virtgpu_context_get_param(fd.as_raw_fd() as c_int, &mut psize_param)?;
+        }
+
+        let psize = psize_val as usize;
+
         let mut create_blob = DrmVirtgpuResourceCreateBlob {
-            size: PAGE_SIZE as u64,
+            size: ((PAGE_SIZE + psize - 1) & !(psize - 1)) as u64,
             blob_mem: VIRTGPU_BLOB_MEM_GUEST,
             blob_flags: VIRTGPU_BLOB_FLAG_USE_MAPPABLE,
             ..DrmVirtgpuResourceCreateBlob::default()
@@ -248,7 +272,7 @@ impl GpuRing {
         let ptr = unsafe {
             mmap(
                 None,
-                NonZeroUsize::new(PAGE_SIZE).unwrap(),
+                NonZeroUsize::new((PAGE_SIZE + psize - 1) & !(psize - 1)).unwrap(),
                 ProtFlags::PROT_READ | ProtFlags::PROT_WRITE,
                 MapFlags::MAP_SHARED,
                 &fd,
@@ -261,6 +285,7 @@ impl GpuRing {
             handle: create_blob.bo_handle,
             res_id: create_blob.res_handle,
             address: ptr,
+            psize,
         })
     }
 }
@@ -269,7 +294,11 @@ impl Drop for GpuRing {
     fn drop(&mut self) {
         // SAFETY: self.address was got from mmap, we own self.fd
         unsafe {
-            munmap(NonNull::new(self.address).unwrap(), PAGE_SIZE).unwrap();
+            munmap(
+                NonNull::new(self.address).unwrap(),
+                (PAGE_SIZE + self.psize - 1) & !(self.psize - 1),
+            )
+            .unwrap();
             let close = DrmGemClose::new(self.handle);
             drm_gem_close(self.fd.as_raw_fd() as c_int, &close).unwrap();
         }
