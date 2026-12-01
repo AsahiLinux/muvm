@@ -51,12 +51,18 @@ fn align_up(v: u32, a: u32) -> u32 {
     (v + a - 1) & !(a - 1)
 }
 
-fn read_u32(data: &[u8], at: usize) -> u32 {
-    u32::from_ne_bytes(data[at..(at + 4)].try_into().unwrap())
+fn read_u32(data: &[u8], at: usize) -> Option<u32> {
+    if at + 4 > data.len() {
+        return None;
+    }
+    Some(u32::from_ne_bytes(data[at..(at + 4)].try_into().unwrap()))
 }
 
-fn read_u64(data: &[u8], at: usize) -> u64 {
-    u64::from_ne_bytes(data[at..(at + 8)].try_into().unwrap())
+fn read_u64(data: &[u8], at: usize) -> Option<u64> {
+    if at + 8 > data.len() {
+        return None;
+    }
+    Some(u64::from_ne_bytes(data[at..(at + 8)].try_into().unwrap()))
 }
 
 #[derive(Debug)]
@@ -66,23 +72,23 @@ struct CoreCreateObject<'a> {
 }
 
 impl<'a> CoreCreateObject<'a> {
-    fn new(data: &'a [u8]) -> Self {
-        let ty = read_u32(data, 4);
+    fn new(data: &'a [u8]) -> Option<Self> {
+        let ty = read_u32(data, 4)?;
         assert_eq!(ty, SPA_TYPE_STRUCT);
         let factory_name_ptr = 8;
-        let factory_name_size = read_u32(data, factory_name_ptr);
+        let factory_name_size = read_u32(data, factory_name_ptr)?;
         let type_ptr = factory_name_ptr + align_up(factory_name_size + 8, 8) as usize;
-        let type_size = read_u32(data, type_ptr);
+        let type_size = read_u32(data, type_ptr)?;
         let obj_type =
             CStr::from_bytes_with_nul(&data[(type_ptr + 8)..(type_ptr + 8 + type_size as usize)])
                 .unwrap();
         let version_ptr = type_ptr + align_up(type_size + 8, 8) as usize;
-        let version_size = read_u32(data, version_ptr);
+        let version_size = read_u32(data, version_ptr)?;
         let props_ptr = version_ptr + align_up(version_size + 8, 8) as usize;
-        let props_size = read_u32(data, props_ptr);
+        let props_size = read_u32(data, props_ptr)?;
         let new_id_ptr = props_ptr + align_up(props_size + 8, 8) as usize;
-        let new_id = read_u32(data, new_id_ptr + 8);
-        CoreCreateObject { obj_type, new_id }
+        let new_id = read_u32(data, new_id_ptr + 8)?;
+        Some(CoreCreateObject { obj_type, new_id })
     }
 }
 
@@ -92,24 +98,24 @@ struct ClientUpdateProperties<'a> {
 }
 
 impl<'a> ClientUpdateProperties<'a> {
-    fn new(mut data: &'a mut [u8]) -> Self {
-        let ty = read_u32(data, 4);
+    fn new(mut data: &'a mut [u8]) -> Option<Self> {
+        let ty = read_u32(data, 4)?;
         assert_eq!(ty, SPA_TYPE_STRUCT);
         let props_ptr = 8;
         let n_items_ptr = props_ptr + 8;
-        let n_items_size = read_u32(data, n_items_ptr);
-        let n_items = read_u32(data, n_items_ptr + 8) as usize;
+        let n_items_size = read_u32(data, n_items_ptr)?;
+        let n_items = read_u32(data, n_items_ptr + 8)? as usize;
         let key_ptr = n_items_ptr + align_up(n_items_size + 8, 8) as usize;
         let mut props = Vec::with_capacity(n_items);
         data = data.split_at_mut(key_ptr).1;
         for _ in 0..n_items {
-            let key_size = read_u32(data, 0);
+            let key_size = read_u32(data, 0)?;
             data = data.split_at_mut(8).1;
             let (key, data2) = data.split_at_mut(key_size as usize);
             data = data2;
             let pad_size = (align_up(key_size, 8) - key_size) as usize;
             data = data.split_at_mut(pad_size).1;
-            let value_size = read_u32(data, 0);
+            let value_size = read_u32(data, 0)?;
             data = data.split_at_mut(8).1;
             let (value, data2) = data.split_at_mut(value_size as usize);
             data = data2;
@@ -117,7 +123,7 @@ impl<'a> ClientUpdateProperties<'a> {
             data = data.split_at_mut(pad_size).1;
             props.push((key, value));
         }
-        ClientUpdateProperties { props }
+        Some(ClientUpdateProperties { props })
     }
 }
 
@@ -129,16 +135,16 @@ struct ClientNodeTransport {
 }
 
 impl ClientNodeTransport {
-    fn new(data: &[u8]) -> Self {
-        let ty = read_u32(data, 4);
+    fn new(data: &[u8]) -> Option<Self> {
+        let ty = read_u32(data, 4)?;
         assert_eq!(ty, SPA_TYPE_STRUCT);
-        let readfd_ty = read_u32(data, 12);
+        let readfd_ty = read_u32(data, 12)?;
         assert_eq!(readfd_ty, SPA_TYPE_FD);
-        let readfd = read_u64(data, 16);
-        let writefd_ty = read_u32(data, 28);
+        let readfd = read_u64(data, 16)?;
+        let writefd_ty = read_u32(data, 28)?;
         assert_eq!(writefd_ty, SPA_TYPE_FD);
-        let writefd = read_u64(data, 32);
-        ClientNodeTransport { readfd, writefd }
+        let writefd = read_u64(data, 32)?;
+        Some(ClientNodeTransport { readfd, writefd })
     }
 }
 
@@ -151,18 +157,18 @@ struct PipeWireHeader {
 
 impl PipeWireHeader {
     const SIZE: usize = 16;
-    fn from_stream(data: &[u8]) -> PipeWireHeader {
-        let id = read_u32(data, 0);
-        let opc_len_word = read_u32(data, 4) as usize;
+    fn from_stream(data: &[u8]) -> Option<PipeWireHeader> {
+        let id = read_u32(data, 0)?;
+        let opc_len_word = read_u32(data, 4)? as usize;
         let opcode = (opc_len_word >> 24) as u8;
         let size = (opc_len_word & 0xFFFFFF) + 16;
-        let num_fd = read_u32(data, 12) as usize;
-        PipeWireHeader {
+        let num_fd = read_u32(data, 12)? as usize;
+        Some(PipeWireHeader {
             id,
             opcode,
             size,
             num_fd,
-        }
+        })
     }
 }
 
@@ -287,7 +293,9 @@ impl ProtocolHandler for PipeWireProtocolHandler {
             );
             return Ok(StreamRecvResult::WantMore);
         }
-        let hdr = PipeWireHeader::from_stream(data);
+        let Some(hdr) = PipeWireHeader::from_stream(data) else {
+            return Ok(StreamRecvResult::WantMore);
+        };
         let mut fds = Vec::with_capacity(hdr.num_fd);
         if hdr.num_fd != 0 {
             if hdr.id == 0 && hdr.opcode == PW_OPC_CORE_ADD_MEM {
@@ -298,7 +306,9 @@ impl ProtocolHandler for PipeWireProtocolHandler {
                     let rsc = resources.pop_front().ok_or(Errno::EIO)?;
                     fds.push(Self::create_guest_to_host_eventfd(this, hdr.id, rsc)?);
                 } else if hdr.opcode == PW_OPC_CLIENT_NODE_TRANSPORT {
-                    let msg = ClientNodeTransport::new(&data[PipeWireHeader::SIZE..]);
+                    let Some(msg) = ClientNodeTransport::new(&data[PipeWireHeader::SIZE..]) else {
+                        return Ok(StreamRecvResult::WantMore);
+                    };
                     // We need to take elements out by index without shifting the indices.
                     for (i, rsc) in resources.drain(..hdr.num_fd).enumerate() {
                         if i == msg.writefd as usize {
@@ -333,9 +343,13 @@ impl ProtocolHandler for PipeWireProtocolHandler {
             );
             return Ok(StreamSendResult::WantMore);
         }
-        let hdr = PipeWireHeader::from_stream(data);
+        let Some(hdr) = PipeWireHeader::from_stream(data) else {
+            return Ok(StreamSendResult::WantMore);
+        };
         if hdr.id == 1 && hdr.opcode == PW_OPC_CLIENT_UPDATE_PROPERTIES {
-            let msg = ClientUpdateProperties::new(&mut data[PipeWireHeader::SIZE..]);
+            let Some(msg) = ClientUpdateProperties::new(&mut data[PipeWireHeader::SIZE..]) else {
+                return Ok(StreamSendResult::WantMore);
+            };
             for (k, _) in msg.props {
                 if CStr::from_bytes_with_nul(k).unwrap() == c"pipewire.access.portal.app_id" {
                     k.copy_from_slice(c"pipewire.access.muvm00.app_id".to_bytes_with_nul());
@@ -343,7 +357,9 @@ impl ProtocolHandler for PipeWireProtocolHandler {
             }
         }
         if hdr.id == 0 && hdr.opcode == PW_OPC_CORE_CREATE_OBJECT {
-            let msg = CoreCreateObject::new(&data[PipeWireHeader::SIZE..]);
+            let Some(msg) = CoreCreateObject::new(&data[PipeWireHeader::SIZE..]) else {
+                return Ok(StreamSendResult::WantMore);
+            };
             if msg.obj_type == c"PipeWire:Interface:ClientNode" {
                 this.protocol_handler
                     .client_nodes
